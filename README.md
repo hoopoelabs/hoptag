@@ -1,4 +1,6 @@
-# hoptag
+<p align="left">
+  <img src="docs/hoptag-banner.jpg" alt="HopTag — Tagging made easy" width="720">
+</p>
 
 [![License: Hoopoe Labs Free-Use](https://img.shields.io/badge/License-Hoopoe%20Labs%20Free--Use-blue.svg)](LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8.svg)](go.mod)
@@ -58,18 +60,18 @@ hoptag apply [flags] [file-or-tags]
 
 #### Command Options (`apply`)
 
-| Flag | Short | Description | Default |
-|---|---|---|---|
-| `--dir` | `-d` | Path to directory containing `.tf`, `.tofu`, or `.hop` files | `.` |
-| `--tags` | `-t` | Inline tag string (JSON or key=value) or file path | `$HOPTAG_TAGS` |
-| `--tags-file` | `-f` | Path to tag file (YAML, JSON, or key=value) | `""` |
-| `--mode` | `-m` | Application mode: `in-place`, `override`, or `rename` | `in-place` |
-| `--preserve-existing` | | Preserve existing tag values on conflict | `false` |
-| `--filter` | | Regex pattern matching resource types to tag | `""` |
-| `--skip` | | Regex pattern matching resource types to exclude | `""` |
-| `--recursive` | `-r` | Recursively scan subdirectories for `.tf`, `.tofu`, and `.hop` files | `true` |
-| `--scan-modules` | | Scan and tag external modules in `.terraform/modules` | `true` |
-| `--dry-run` | | Preview changes without modifying files | `false` |
+| Flag                  | Short | Description                                                          | Default        |
+| --------------------- | ----- | -------------------------------------------------------------------- | -------------- |
+| `--dir`               | `-d`  | Path to directory containing `.tf`, `.tofu`, or `.hop` files         | `.`            |
+| `--tags`              | `-t`  | Inline tag string (JSON or key=value) or file path                   | `$HOPTAG_TAGS` |
+| `--tags-file`         | `-f`  | Path to tag file (YAML, JSON, or key=value)                          | `""`           |
+| `--mode`              | `-m`  | Application mode: `in-place`, `override`, or `rename`                | `in-place`     |
+| `--preserve-existing` |       | Preserve existing tag values on conflict                             | `false`        |
+| `--filter`            |       | Regex pattern matching resource types to tag                         | `""`           |
+| `--skip`              |       | Regex pattern matching resource types to exclude                     | `""`           |
+| `--recursive`         | `-r`  | Recursively scan subdirectories for `.tf`, `.tofu`, and `.hop` files | `true`         |
+| `--scan-modules`      |       | Scan and tag external modules in `.terraform/modules`                | `true`         |
+| `--dry-run`           |       | Preview changes without modifying files                              | `false`        |
 
 ---
 
@@ -80,24 +82,25 @@ Instead of typing tag values directly into the CLI, you can store your tags in a
 ### Three Ways to Supply Tag Files
 
 1. **Direct Argument** (pass the JSON or YAML file path directly):
-   ```bash
-   hoptag apply -d ./infra tags.json
-   ```
+    ```bash
+    hoptag apply -d ./infra tags.json
+    ```
 2. **Via the `-f / --tags-file` Flag**:
-   ```bash
-   hoptag apply -d ./infra -f ./configs/tags.json
-   ```
+    ```bash
+    hoptag apply -d ./infra -f ./configs/tags.json
+    ```
 3. **Via the `-t / --tags` Flag**:
-   ```bash
-   # Automatically detects if the path is an existing file on disk
-   hoptag apply -d ./infra -t ./configs/tags.json
-   ```
+    ```bash
+    # Automatically detects if the path is an existing file on disk
+    hoptag apply -d ./infra -t ./configs/tags.json
+    ```
 
 ### Supported Content Formats
 
 `hoptag` automatically inspects the content structure of any file regardless of its filename or extension:
 
 #### 1. YAML Format
+
 ```yaml
 Environment: production
 CostCenter: FIN-104
@@ -106,15 +109,17 @@ Project: Phoenix
 ```
 
 #### 2. JSON Format
+
 ```json
 {
-  "Environment": "production",
-  "CostCenter": "FIN-104",
-  "ManagedBy": "hoptag"
+    "Environment": "production",
+    "CostCenter": "FIN-104",
+    "ManagedBy": "hoptag"
 }
 ```
 
 #### 3. Line-Delimited Key-Value / Properties Format (`.env`, `.conf`, `.txt`)
+
 ```ini
 # Lines beginning with # or // are ignored
 Environment=production
@@ -125,6 +130,7 @@ ManagedBy=hoptag
 ### Precedence and Overriding
 
 When combining a base tag file with inline CLI tags, inline CLI tags take precedence:
+
 ```bash
 # Loads common tags from file, but overrides Environment to 'staging'
 hoptag apply -d ./infra -f common-tags.yaml -t "Environment=staging"
@@ -163,9 +169,11 @@ Terraform, OpenTofu, and Hoopoe merge override blocks with your resources, but a
 `hoptag` automatically handles tagging across module hierarchies:
 
 ### 1. Local Modules (`source = "./modules/..."`)
+
 Local subdirectories are traversed recursively by default (`-r`), and all underlying cloud resources are tagged directly in place.
 
 ### 2. Remote and Registry Modules (`terraform-aws-modules/...`, Git, etc.)
+
 When using external modules, authors do not always expose input variables for tags. `hoptag` solves this by integrating with Terraform's initialization manifest:
 
 ```bash
@@ -220,43 +228,47 @@ Summary: 2 violation(s) found across 8 resources in 3 files.
 
 `hoptag` automatically detects the provider by inspecting resource prefixes:
 
-| Provider | Resource Prefix | Target Attribute | Handled Exceptions |
-|---|---|---|---|
-| **AWS** | `aws_` | `tags` | Skips non-taggable association blocks (`aws_route`, `aws_security_group_rule`, etc.) |
-| **Azure** | `azurerm_` | `tags` | Skips untaggable sub-resources (`azurerm_role_assignment`, associations) |
-| **GCP** | `google_` | `labels` | Skips IAM policy bindings, project services, and non-labelable resources |
+| Provider  | Resource Prefix | Target Attribute | Handled Exceptions                                                                   |
+| --------- | --------------- | ---------------- | ------------------------------------------------------------------------------------ |
+| **AWS**   | `aws_`          | `tags`           | Skips non-taggable association blocks (`aws_route`, `aws_security_group_rule`, etc.) |
+| **Azure** | `azurerm_`      | `tags`           | Skips untaggable sub-resources (`azurerm_role_assignment`, associations)             |
+| **GCP**   | `google_`       | `labels`         | Skips IAM policy bindings, project services, and non-labelable resources             |
 
 ### Merging Rules
 
 1. **Untagged Resource**: Injects a formatted map attribute with standardized indentation.
 2. **Existing Map Literal**:
-   ```hcl
-   # Before
-   tags = {
-     # Important custom tag
-     BackupPlan  = "Daily"
-     Environment = "dev"
-   }
 
-   # After: hoptag apply -t "Environment=prod,CostCenter=FIN-104"
-   tags = {
-     # Important custom tag
-     BackupPlan  = "Daily"
-     Environment = "prod"
-     CostCenter  = "FIN-104"
-   }
-   ```
-   Comments and unconflicted keys are preserved.
+    ```hcl
+    # Before
+    tags = {
+      # Important custom tag
+      BackupPlan  = "Daily"
+      Environment = "dev"
+    }
+
+    # After: hoptag apply -t "Environment=prod,CostCenter=FIN-104"
+    tags = {
+      # Important custom tag
+      BackupPlan  = "Daily"
+      Environment = "prod"
+      CostCenter  = "FIN-104"
+    }
+    ```
+
+    Comments and unconflicted keys are preserved.
+
 3. **Dynamic Expression**:
-   ```hcl
-   # Before
-   tags = var.common_tags
 
-   # After: hoptag apply -t "Environment=prod"
-   tags = merge(var.common_tags, {
-     Environment = "prod"
-   })
-   ```
+    ```hcl
+    # Before
+    tags = var.common_tags
+
+    # After: hoptag apply -t "Environment=prod"
+    tags = merge(var.common_tags, {
+      Environment = "prod"
+    })
+    ```
 
 ---
 
@@ -270,32 +282,32 @@ name: Terraform Pipeline
 on: [pull_request]
 
 jobs:
-  validate-and-tag:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27'
+    validate-and-tag:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with:
+                  go-version: "1.27"
 
-      - name: Install hoptag
-        run: go install github.com/hoopoelabs/hoptag@latest
+            - name: Install hoptag
+              run: go install github.com/hoopoelabs/hoptag@latest
 
-      - name: Enforce Tag Compliance
-        run: |
-          hoptag check -d ./terraform \
-            --required "Environment=^(staging|production)$,CostCenter=^CC-[0-9]{4}$"
+            - name: Enforce Tag Compliance
+              run: |
+                  hoptag check -d ./terraform \
+                    --required "Environment=^(staging|production)$,CostCenter=^CC-[0-9]{4}$"
 
-      - name: Inject CI Tags (Non-destructive)
-        run: |
-          hoptag apply -d ./terraform \
-            -t "Environment=${{ github.ref_name }},ManagedBy=CI" \
-            --mode=override
+            - name: Inject CI Tags (Non-destructive)
+              run: |
+                  hoptag apply -d ./terraform \
+                    -t "Environment=${{ github.ref_name }},ManagedBy=CI" \
+                    --mode=override
 
-      - name: Terraform Plan
-        run: |
-          terraform init
-          terraform plan
+            - name: Terraform Plan
+              run: |
+                  terraform init
+                  terraform plan
 ```
 
 ---
