@@ -8,7 +8,6 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/hoopoelabs/hoptag/internal/models"
 	"github.com/hoopoelabs/hoptag/internal/providers"
-	"github.com/zclconf/go-cty/cty"
 )
 
 const (
@@ -73,12 +72,6 @@ func WriteOverrideFile(
 	overrideBody := overrideFile.Body()
 	taggedCount := 0
 
-	ctyMap := make(map[string]cty.Value, len(opts.Tags))
-	for k, v := range opts.Tags {
-		ctyMap[k] = cty.StringVal(v)
-	}
-	tagVal := cty.ObjectVal(ctyMap)
-
 	for _, file := range files {
 		for _, block := range file.Body().Blocks() {
 			if block.Type() != "resource" {
@@ -105,18 +98,28 @@ func WriteOverrideFile(
 
 			attrName := provider.TagAttributeName(resourceType)
 
-			// Create a partial resource block in the override file
+			// Override files replace the whole attribute, so the expression written
+			// here is the merge of existing tags/labels and the injected ones.
 			resBlock := overrideBody.AppendNewBlock("resource", []string{resourceType, resourceName})
-			resBlock.Body().SetAttributeValue(attrName, tagVal)
+			resBlock.Body().SetAttributeRaw(attrName, mergedTagExpr(block.Body(), attrName, opts.Tags, opts.PreserveExisting))
 			taggedCount++
 		}
 	}
 
+	outputPath := filepath.Join(dir, OverrideFileName)
 	if taggedCount == 0 {
+		if !opts.DryRun {
+			if err := os.Remove(outputPath); err != nil && !os.IsNotExist(err) {
+				return "", 0, fmt.Errorf("failed to remove stale override file %q: %w", outputPath, err)
+			}
+		}
 		return "", 0, nil
 	}
 
-	outputPath := filepath.Join(dir, OverrideFileName)
+	if opts.DryRun {
+		return outputPath, taggedCount, nil
+	}
+
 	content := []byte(HeaderComment + string(hclwrite.Format(overrideFile.Bytes())))
 	if err := writeAtomic(outputPath, content); err != nil {
 		return "", 0, fmt.Errorf("failed to write override file %q: %w", outputPath, err)

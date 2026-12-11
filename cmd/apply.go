@@ -141,6 +141,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 		SkipRegex:        skipRe,
 		PreserveExisting: applyPreserveExisting,
 		Recursive:        applyRecursive,
+		DryRun:           applyDryRun,
 	}
 
 	// 4. Discover files
@@ -291,8 +292,12 @@ func handleOverrideMode(filePaths []string, opts models.ApplyOptions, registry *
 
 	if !quiet {
 		fmt.Println()
-		fmt.Printf("%s Generated %d override file(s) across %d tagged resources.\n",
-			green(bold("SUCCESS:")), totalOverrides, totalResourcesTagged)
+		action := "Generated"
+		if opts.DryRun {
+			action = "Would generate"
+		}
+		fmt.Printf("%s %s %d override file(s) across %d tagged resources.\n",
+			green(bold("SUCCESS:")), action, totalOverrides, totalResourcesTagged)
 		fmt.Println("   Existing .tf files were left completely untouched.")
 	}
 

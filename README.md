@@ -154,7 +154,7 @@ resource "aws_instance" "web" {
 }
 ```
 
-Terraform natively merges `*_override.tf` files with your existing resources during `terraform plan` and `terraform apply`.
+Terraform merges override blocks with your resources, but an attribute set in the override file replaces that attribute entirely. `hoptag` therefore writes the merged result: existing map keys are kept (and updated), and dynamic expressions such as `tags = var.common_tags` are wrapped as `tags = merge(var.common_tags, { ... })`. Source `.tf` files stay untouched.
 
 ---
 

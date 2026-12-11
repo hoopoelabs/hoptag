@@ -91,3 +91,111 @@ resource "azurerm_resource_group" "rg" {
 	assert.Contains(t, outStr, `Environment = "production"`)
 	assert.Contains(t, outStr, `ManagedBy   = "hoptag"`)
 }
+
+func TestWriteOverrideFileMergesExistingTags(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := `
+resource "aws_instance" "named" {
+  tags = {
+    Name        = "web"
+    Environment = "dev"
+  }
+}
+
+resource "aws_instance" "dynamic" {
+  tags = var.common_tags
+}
+
+resource "google_compute_instance" "vm" {
+  labels = var.gcp_labels
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(src), "main.tf", hclbase.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+
+	opts := models.ApplyOptions{
+		Tags: models.TagMap{
+			"Environment": "production",
+			"ManagedBy":   "hoptag",
+		},
+	}
+
+	outPath, count, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+
+	content, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	outStr := string(content)
+
+	assert.Regexp(t, `Name\s+=\s+"web"`, outStr)
+	assert.Regexp(t, `Environment\s+=\s+"production"`, outStr)
+	assert.NotContains(t, outStr, `"dev"`)
+	assert.Contains(t, outStr, "tags = merge(var.common_tags, {")
+	assert.Contains(t, outStr, "labels = merge(var.gcp_labels, {")
+	assert.Contains(t, outStr, `ManagedBy   = "hoptag"`)
+}
+
+func TestWriteOverrideFilePreserveExisting(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := `
+resource "aws_instance" "named" {
+  tags = {
+    Environment = "dev"
+  }
+}
+
+resource "aws_instance" "dynamic" {
+  tags = var.common_tags
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(src), "main.tf", hclbase.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+
+	opts := models.ApplyOptions{
+		Tags: models.TagMap{
+			"Environment": "production",
+			"ManagedBy":   "hoptag",
+		},
+		PreserveExisting: true,
+	}
+
+	outPath, _, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	outStr := string(content)
+
+	assert.Contains(t, outStr, `Environment = "dev"`)
+	assert.Regexp(t, `resource "aws_instance" "named" \{\n  tags = \{\n    Environment = "dev"\n    ManagedBy   = "hoptag"\n  \}`, outStr)
+	assert.Contains(t, outStr, "tags = merge({")
+	assert.Contains(t, outStr, "}, var.common_tags)")
+}
+
+func TestWriteOverrideFileDryRunAndStaleCleanup(t *testing.T) {
+	tmpDir := t.TempDir()
+	stale := filepath.Join(tmpDir, OverrideFileName)
+	require.NoError(t, os.WriteFile(stale, []byte("stale\n"), 0644))
+
+	src := `resource "aws_route" "r" { route_table_id = "rtb-1" }`
+	file, diags := hclwrite.ParseConfig([]byte(src), "main.tf", hclbase.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+
+	opts := models.ApplyOptions{
+		Tags:   models.TagMap{"Environment": "production"},
+		DryRun: true,
+	}
+	_, count, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+	_, statErr := os.Stat(stale)
+	assert.NoError(t, statErr, "dry-run must not delete an existing override file")
+
+	opts.DryRun = false
+	_, count, err = WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+	_, statErr = os.Stat(stale)
+	assert.True(t, os.IsNotExist(statErr))
+}

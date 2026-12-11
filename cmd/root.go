@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -66,12 +67,23 @@ func printBanner() {
 	if quiet {
 		return
 	}
-	fmt.Println(cyan(bold("  _                 _              ")))
-	fmt.Println(cyan(bold(" | |__   ___  _ __ | |_ __ _  __ _ ")))
-	fmt.Println(cyan(bold(" | '_ \\ / _ \\| '_ \\| __/ _' |/ _' |")))
-	fmt.Println(cyan(bold(" | | | | (_) | |_) | || (_| | (_| |")))
-	fmt.Println(cyan(bold(" |_| |_|\\___/| .__/ \\__\\__,_|\\__, |")))
-	fmt.Println(cyan(bold("             |_|             |___/ ")))
-	fmt.Println(bold(" Modern IaC Auto-Tagger & Governance CLI | Hoopoe Labs"))
-	fmt.Println()
+	fmt.Printf("\033[1;96m%s\033[0m  \033[1;97m%s\033[0m\n\n", boldGlyphs("hoptag"), boldGlyphs(Version))
+}
+
+// boldGlyphs maps letters and digits to a bold typeface so the header stays
+// bold in terminals that ignore the ANSI bold attribute.
+func boldGlyphs(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			r = r - 'A' + 0x1D5D4
+		case r >= 'a' && r <= 'z':
+			r = r - 'a' + 0x1D5EE
+		case r >= '0' && r <= '9':
+			r = r - '0' + 0x1D7EC
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

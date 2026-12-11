@@ -129,6 +129,28 @@ func InjectTags(
 	return result, nil
 }
 
+// mergedTagExpr returns the tag/label expression that should be written into an
+// override file. Terraform override files replace an attribute entirely, so the
+// expression must already include existing keys and any dynamic source expression.
+func mergedTagExpr(body *hclwrite.Body, attrName string, tags models.TagMap, preserveExisting bool) hclwrite.Tokens {
+	attr := body.GetAttribute(attrName)
+	if attr == nil {
+		return BuildObjectTokens(tags)
+	}
+
+	exprTokens := attr.Expr().BuildTokens(nil)
+	exprBytes := exprTokens.Bytes()
+	parsedExpr, diags := hclsyntax.ParseExpression(exprBytes, "expr.tf", hclbase.Pos{Line: 1, Column: 1})
+	if !diags.HasErrors() {
+		if _, isObj := parsedExpr.(*hclsyntax.ObjectConsExpr); isObj {
+			if merged, _, _, _, err := mergeObjectLiteralTokens(exprTokens, exprBytes, tags, preserveExisting); err == nil {
+				return merged
+			}
+		}
+	}
+	return wrapWithMerge(exprTokens, tags, preserveExisting)
+}
+
 // BuildObjectTokens constructs an hclwrite.Tokens slice representing a formatted map literal.
 func BuildObjectTokens(tags models.TagMap) hclwrite.Tokens {
 	f := hclwrite.NewEmptyFile()

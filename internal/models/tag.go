@@ -37,6 +37,7 @@ type ApplyOptions struct {
 	SkipRegex        *regexp.Regexp
 	PreserveExisting bool
 	Recursive        bool
+	DryRun           bool
 }
 
 // CheckOptions configures the tag validation / governance process.
