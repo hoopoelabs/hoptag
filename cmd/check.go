@@ -39,7 +39,7 @@ func init() {
 	checkCmd.Flags().StringVar(&checkRequired, "required", "", "Comma-separated required tag rules (e.g. 'Environment=^(dev|prod)$,CostCenter')")
 	checkCmd.Flags().StringVar(&checkFilter, "filter", "", "Regex to filter which resource types to check")
 	checkCmd.Flags().StringVar(&checkSkip, "skip", "", "Regex to exclude resource types from checking")
-	checkCmd.Flags().BoolVarP(&checkRecursive, "recursive", "r", true, "Recursively scan subdirectories for .tf files")
+	checkCmd.Flags().BoolVarP(&checkRecursive, "recursive", "r", true, "Recursively scan subdirectories for .tf, .tofu, and .hop files")
 	checkCmd.Flags().BoolVar(&checkStrictDynamic, "strict-dynamic", false, "Fail if tag values use dynamic variables that cannot be evaluated statically")
 	checkCmd.Flags().BoolVar(&checkScanModules, "scan-modules", true, "Scan and validate external/downloaded modules in .terraform/modules")
 
@@ -127,7 +127,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 	if len(filePaths) == 0 {
 		if !quiet {
-			fmt.Printf("No Terraform (.tf) files found in %q\n", checkDir)
+			fmt.Printf("No configuration files (.tf, .tofu, .hop) found in %q\n", checkDir)
 		}
 		return nil
 	}

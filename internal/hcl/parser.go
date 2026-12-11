@@ -76,15 +76,30 @@ func DiscoverFiles(rootDir string, recursive bool) ([]string, error) {
 	return files, nil
 }
 
-// isCandidateFile returns true if the file is a standard .tf file and not an override/backup file.
+// ConfigExt returns the configuration extension for Terraform (.tf), OpenTofu (.tofu),
+// or Hoopoe (.hop). It returns an empty string for any other filename.
+func ConfigExt(name string) string {
+	switch {
+	case strings.HasSuffix(name, ".hop"):
+		return ".hop"
+	case strings.HasSuffix(name, ".tofu"):
+		return ".tofu"
+	case strings.HasSuffix(name, ".tf"):
+		return ".tf"
+	default:
+		return ""
+	}
+}
+
+// isCandidateFile returns true if the file is a .tf, .tofu, or .hop configuration
+// and not an override or hoptag artifact.
 func isCandidateFile(name string) bool {
-	if !strings.HasSuffix(name, ".tf") {
+	ext := ConfigExt(name)
+	if ext == "" {
 		return false
 	}
-	// Avoid hoptag artifacts, backup, and override files
-	if strings.HasSuffix(name, "_override.tf") ||
-		strings.HasSuffix(name, ".hoptag.tf") ||
-		strings.HasSuffix(name, ".bak") ||
+	if strings.HasSuffix(name, "_override"+ext) ||
+		strings.HasSuffix(name, ".hoptag"+ext) ||
 		strings.HasPrefix(name, "_hoptag_") {
 		return false
 	}

@@ -11,9 +11,19 @@ import (
 )
 
 const (
+	// OverrideFileName is the Terraform override written for .tf sources.
+	// .tofu and .hop sources use the same basename with their own extension.
 	OverrideFileName = "_hoptag_override.tf"
 	HeaderComment    = "// Generated automatically by hoptag (Hoopoe Labs). DO NOT EDIT MANUALLY.\n\n"
 )
+
+// OverrideFileNameFor returns the override filename for a configuration extension.
+func OverrideFileNameFor(ext string) string {
+	if ext == "" {
+		ext = ".tf"
+	}
+	return "_hoptag_override" + ext
+}
 
 // Writer manages writing modified AST files based on the chosen mode.
 type Writer struct {
@@ -44,12 +54,12 @@ func (w *Writer) WriteFile(filePath string, file *hclwrite.File) error {
 		if err := copyFile(filePath, bakPath); err != nil {
 			return fmt.Errorf("failed to backup original file to %q: %w", bakPath, err)
 		}
-		// Write modified to <name>.hoptag.tf
+		// Write modified to <name>.hoptag.<ext>, keeping .tf, .tofu, or .hop.
 		dir := filepath.Dir(filePath)
 		base := filepath.Base(filePath)
 		ext := filepath.Ext(base)
 		nameOnly := base[:len(base)-len(ext)]
-		hoptagPath := filepath.Join(dir, nameOnly+".hoptag.tf")
+		hoptagPath := filepath.Join(dir, nameOnly+".hoptag"+ext)
 		return writeAtomic(hoptagPath, formattedBytes)
 
 	case models.ModeOverride:
@@ -61,9 +71,12 @@ func (w *Writer) WriteFile(filePath string, file *hclwrite.File) error {
 	}
 }
 
-// WriteOverrideFile generates a Terraform-native _hoptag_override.tf file for resources in a directory.
+// WriteOverrideFile generates a native override file for resources in a directory.
+// ext is the source extension (.tf, .tofu, or .hop) so each tool loads only the
+// override that matches the files it already reads.
 func WriteOverrideFile(
 	dir string,
+	ext string,
 	files []*hclwrite.File,
 	opts models.ApplyOptions,
 	registry *providers.Registry,
@@ -106,7 +119,7 @@ func WriteOverrideFile(
 		}
 	}
 
-	outputPath := filepath.Join(dir, OverrideFileName)
+	outputPath := filepath.Join(dir, OverrideFileNameFor(ext))
 	if taggedCount == 0 {
 		if !opts.DryRun {
 			if err := os.Remove(outputPath); err != nil && !os.IsNotExist(err) {

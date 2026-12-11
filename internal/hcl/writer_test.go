@@ -76,10 +76,15 @@ resource "azurerm_resource_group" "rg" {
 	}
 	reg := providers.DefaultRegistry()
 
-	outPath, count, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, reg)
+	outPath, count, err := WriteOverrideFile(tmpDir, ".tf", []*hclwrite.File{file}, opts, reg)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 	assert.Equal(t, filepath.Join(tmpDir, "_hoptag_override.tf"), outPath)
+
+	hopPath, hopCount, err := WriteOverrideFile(tmpDir, ".hop", []*hclwrite.File{file}, opts, reg)
+	require.NoError(t, err)
+	assert.Equal(t, 2, hopCount)
+	assert.Equal(t, filepath.Join(tmpDir, "_hoptag_override.hop"), hopPath)
 
 	content, err := os.ReadFile(outPath)
 	require.NoError(t, err)
@@ -120,7 +125,7 @@ resource "google_compute_instance" "vm" {
 		},
 	}
 
-	outPath, count, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	outPath, count, err := WriteOverrideFile(tmpDir, ".tf", []*hclwrite.File{file}, opts, providers.DefaultRegistry())
 	require.NoError(t, err)
 	assert.Equal(t, 3, count)
 
@@ -160,7 +165,7 @@ resource "aws_instance" "dynamic" {
 		PreserveExisting: true,
 	}
 
-	outPath, _, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	outPath, _, err := WriteOverrideFile(tmpDir, ".tf", []*hclwrite.File{file}, opts, providers.DefaultRegistry())
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(outPath)
@@ -186,14 +191,14 @@ func TestWriteOverrideFileDryRunAndStaleCleanup(t *testing.T) {
 		Tags:   models.TagMap{"Environment": "production"},
 		DryRun: true,
 	}
-	_, count, err := WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	_, count, err := WriteOverrideFile(tmpDir, ".tf", []*hclwrite.File{file}, opts, providers.DefaultRegistry())
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
 	_, statErr := os.Stat(stale)
 	assert.NoError(t, statErr, "dry-run must not delete an existing override file")
 
 	opts.DryRun = false
-	_, count, err = WriteOverrideFile(tmpDir, []*hclwrite.File{file}, opts, providers.DefaultRegistry())
+	_, count, err = WriteOverrideFile(tmpDir, ".tf", []*hclwrite.File{file}, opts, providers.DefaultRegistry())
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
 	_, statErr = os.Stat(stale)

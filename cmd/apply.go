@@ -55,7 +55,7 @@ func init() {
 	applyCmd.Flags().StringVar(&applyFilter, "filter", "", "Regex to filter which resource types to tag (e.g. '^aws_.*')")
 	applyCmd.Flags().StringVar(&applySkip, "skip", "", "Regex to exclude resource types from tagging")
 	applyCmd.Flags().BoolVar(&applyPreserveExisting, "preserve-existing", false, "Preserve existing tag values over injected tags on conflict")
-	applyCmd.Flags().BoolVarP(&applyRecursive, "recursive", "r", true, "Recursively scan subdirectories for .tf files")
+	applyCmd.Flags().BoolVarP(&applyRecursive, "recursive", "r", true, "Recursively scan subdirectories for .tf, .tofu, and .hop files")
 	applyCmd.Flags().BoolVar(&applyDryRun, "dry-run", false, "Preview tagging changes without writing to disk")
 	applyCmd.Flags().BoolVar(&applyScanModules, "scan-modules", true, "Scan and tag external/downloaded modules in .terraform/modules")
 
@@ -188,7 +188,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 
 	if len(filePaths) == 0 {
 		if !quiet {
-			fmt.Printf("No Terraform (.tf) files found in %q\n", applyDir)
+			fmt.Printf("No configuration files (.tf, .tofu, .hop) found in %q\n", applyDir)
 		}
 		return nil
 	}
@@ -257,22 +257,31 @@ func runApply(cmd *cobra.Command, args []string) error {
 }
 
 func handleOverrideMode(filePaths []string, opts models.ApplyOptions, registry *providers.Registry) error {
-	// Group files by directory
-	dirFiles := make(map[string][]*hclwrite.File)
+	// Group files by directory and extension so each tool only loads the override
+	// matching the sources it already reads.
+	type overrideGroup struct {
+		dir string
+		ext string
+	}
+	dirFiles := make(map[overrideGroup][]*hclwrite.File)
 	for _, path := range filePaths {
-		dir := filepath.Dir(path)
+		ext := hcl.ConfigExt(filepath.Base(path))
+		if ext == "" {
+			continue
+		}
 		fileAST, _, err := hcl.LoadFile(path)
 		if err != nil {
 			return fmt.Errorf("failed to parse %q: %w", path, err)
 		}
-		dirFiles[dir] = append(dirFiles[dir], fileAST)
+		key := overrideGroup{dir: filepath.Dir(path), ext: ext}
+		dirFiles[key] = append(dirFiles[key], fileAST)
 	}
 
 	totalOverrides := 0
 	totalResourcesTagged := 0
 
-	for dir, astList := range dirFiles {
-		outPath, count, err := hcl.WriteOverrideFile(dir, astList, opts, registry)
+	for group, astList := range dirFiles {
+		outPath, count, err := hcl.WriteOverrideFile(group.dir, group.ext, astList, opts, registry)
 		if err != nil {
 			return err
 		}
@@ -298,7 +307,7 @@ func handleOverrideMode(filePaths []string, opts models.ApplyOptions, registry *
 		}
 		fmt.Printf("%s %s %d override file(s) across %d tagged resources.\n",
 			green(bold("SUCCESS:")), action, totalOverrides, totalResourcesTagged)
-		fmt.Println("   Existing .tf files were left completely untouched.")
+		fmt.Println("   Existing configuration files were left completely untouched.")
 	}
 
 	return nil

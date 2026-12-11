@@ -60,14 +60,14 @@ hoptag apply [flags] [file-or-tags]
 
 | Flag | Short | Description | Default |
 |---|---|---|---|
-| `--dir` | `-d` | Path to directory containing `.tf` files | `.` |
+| `--dir` | `-d` | Path to directory containing `.tf`, `.tofu`, or `.hop` files | `.` |
 | `--tags` | `-t` | Inline tag string (JSON or key=value) or file path | `$HOPTAG_TAGS` |
 | `--tags-file` | `-f` | Path to tag file (YAML, JSON, or key=value) | `""` |
 | `--mode` | `-m` | Application mode: `in-place`, `override`, or `rename` | `in-place` |
 | `--preserve-existing` | | Preserve existing tag values on conflict | `false` |
 | `--filter` | | Regex pattern matching resource types to tag | `""` |
 | `--skip` | | Regex pattern matching resource types to exclude | `""` |
-| `--recursive` | `-r` | Recursively scan subdirectories for `.tf` files | `true` |
+| `--recursive` | `-r` | Recursively scan subdirectories for `.tf`, `.tofu`, and `.hop` files | `true` |
 | `--scan-modules` | | Scan and tag external modules in `.terraform/modules` | `true` |
 | `--dry-run` | | Preview changes without modifying files | `false` |
 
@@ -134,13 +134,13 @@ hoptag apply -d ./infra -f common-tags.yaml -t "Environment=staging"
 
 ## Non-Destructive CI Mode (`--mode override`)
 
-In CI/CD environments, mutating source `.tf` files directly can create unwanted git diffs. `hoptag` supports a native override mode:
+In CI/CD environments, mutating source `.tf`, `.tofu`, or `.hop` files directly can create unwanted git diffs. `hoptag` supports a native override mode:
 
 ```bash
 hoptag apply -d ./infra -f tags.yaml --mode=override
 ```
 
-In this mode, `hoptag` does not touch your source `.tf` files. Instead, it generates a Terraform-native `_hoptag_override.tf` file containing partial resource definitions:
+In this mode, `hoptag` does not touch your source files. Instead, it generates a native override file (`_hoptag_override.tf`, `_hoptag_override.tofu`, or `_hoptag_override.hop`) containing partial resource definitions:
 
 ```hcl
 // Generated automatically by hoptag (Hoopoe Labs). DO NOT EDIT MANUALLY.
@@ -154,7 +154,7 @@ resource "aws_instance" "web" {
 }
 ```
 
-Terraform merges override blocks with your resources, but an attribute set in the override file replaces that attribute entirely. `hoptag` therefore writes the merged result: existing map keys are kept (and updated), and dynamic expressions such as `tags = var.common_tags` are wrapped as `tags = merge(var.common_tags, { ... })`. Source `.tf` files stay untouched.
+Terraform, OpenTofu, and Hoopoe merge override blocks with your resources, but an attribute set in the override file replaces that attribute entirely. `hoptag` therefore writes the merged result: existing map keys are kept (and updated), and dynamic expressions such as `tags = var.common_tags` are wrapped as `tags = merge(var.common_tags, { ... })`. The override file uses the same extension as the sources (`.tf`, `.tofu`, or `.hop`). Source files stay untouched.
 
 ---
 
