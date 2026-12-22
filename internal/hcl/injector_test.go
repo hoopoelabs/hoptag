@@ -168,6 +168,120 @@ resource "aws_instance" "app" {
 	assert.Contains(t, out, `Environment = "production"`)
 }
 
+func TestInjectTagsMapSeparators(t *testing.T) {
+	tags := models.TagMap{"Environment": "production", "ManagedBy": "hoptag"}
+
+	cases := []struct {
+		name     string
+		tagsExpr string
+		want     []string
+	}{
+		{
+			name:     "single-line commas",
+			tagsExpr: `{ Name = "web", Environment = "dev" }`,
+			want:     []string{`Name = "web"`, `Environment = "production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name:     "single-line trailing comma",
+			tagsExpr: `{ Name = "web", }`,
+			want:     []string{`Name = "web"`, `Environment = "production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name:     "empty object",
+			tagsExpr: `{}`,
+			want:     []string{`Environment = "production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name: "colon separator",
+			tagsExpr: `{
+    Name: "web"
+    Environment: "dev"
+  }`,
+			want: []string{`Name`, `"web"`, `"production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name: "multi-line trailing commas",
+			tagsExpr: `{
+    Name        = "web",
+    Environment = "dev",
+  }`,
+			want: []string{`Name = "web"`, `Environment = "production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name: "closing brace after last item",
+			tagsExpr: `{
+    Name = "web" }`,
+			want: []string{`Name = "web"`, `Environment = "production"`, `ManagedBy = "hoptag"`},
+		},
+		{
+			name:     "quoted keys",
+			tagsExpr: `{ "Name" = "web", "Environment" = "dev" }`,
+			want:     []string{`"Name" = "web"`, `"Environment" = "production"`, `ManagedBy = "hoptag"`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "resource \"aws_instance\" \"a\" {\n  tags = " + tc.tagsExpr + "\n}\n"
+			file, diags := hclwrite.ParseConfig([]byte(src), "test.tf", hclbase.Pos{Line: 1, Column: 1})
+			require.False(t, diags.HasErrors(), diags.Error())
+
+			res, err := InjectTags(file, "test.tf", models.ApplyOptions{Tags: tags}, providers.DefaultRegistry())
+			require.NoError(t, err)
+			require.Len(t, res.Stats, 1)
+			assert.False(t, res.Stats[0].DynamicWrapped, "object literal should be merged in place, not wrapped")
+
+			out := hclwrite.Format(file.Bytes())
+			_, outDiags := hclwrite.ParseConfig(out, "out.tf", hclbase.Pos{Line: 1, Column: 1})
+			require.False(t, outDiags.HasErrors(), "output must be valid HCL:\n%s\n%s", out, outDiags.Error())
+
+			flat := regexp.MustCompile(`\s+`).ReplaceAllString(string(out), " ")
+			for _, w := range tc.want {
+				assert.Contains(t, flat, w, "output:\n%s", out)
+			}
+			assert.NotContains(t, string(out), `"dev"`)
+		})
+	}
+}
+
+func TestInjectTagsLeavesNestedObjectsAlone(t *testing.T) {
+	src := `
+resource "aws_instance" "a" {
+  tags = {
+    Meta = { Environment = "inner" } # nested object
+    Name = "web"
+  }
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(src), "test.tf", hclbase.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+
+	_, err := InjectTags(file, "test.tf", models.ApplyOptions{Tags: models.TagMap{"Environment": "production"}}, providers.DefaultRegistry())
+	require.NoError(t, err)
+
+	out := string(hclwrite.Format(file.Bytes()))
+	assert.Contains(t, out, `Meta        = { Environment = "inner" } # nested object`)
+	assert.Regexp(t, `\n    Environment = "production"\n`, out)
+}
+
+func TestInjectTagsEscapesTemplateSequences(t *testing.T) {
+	src := `
+resource "aws_instance" "a" {
+  tags = { Environment = "dev" }
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(src), "test.tf", hclbase.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+
+	opts := models.ApplyOptions{Tags: models.TagMap{"Environment": "${var.env}", "Note": "100%{x}"}}
+	_, err := InjectTags(file, "test.tf", opts, providers.DefaultRegistry())
+	require.NoError(t, err)
+
+	out := string(hclwrite.Format(file.Bytes()))
+	assert.Contains(t, out, `Environment = "$${var.env}"`)
+	assert.Contains(t, out, `Note = "100%%{x}"`)
+}
+
 func TestInjectTagsFilters(t *testing.T) {
 	src := `
 resource "aws_instance" "web" {

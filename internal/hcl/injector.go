@@ -95,7 +95,6 @@ func InjectTags(
 			} else if _, isObj := parsedExpr.(*hclsyntax.ObjectConsExpr); isObj {
 				// Subcase 2A: Map / Object literal { ... }
 				mergedTokens, existingCount, injectedCount, updatedCount, err := mergeObjectLiteralTokens(
-					exprTokens,
 					exprBytes,
 					opts.Tags,
 					opts.PreserveExisting,
@@ -143,7 +142,7 @@ func mergedTagExpr(body *hclwrite.Body, attrName string, tags models.TagMap, pre
 	parsedExpr, diags := hclsyntax.ParseExpression(exprBytes, "expr.tf", hclbase.Pos{Line: 1, Column: 1})
 	if !diags.HasErrors() {
 		if _, isObj := parsedExpr.(*hclsyntax.ObjectConsExpr); isObj {
-			if merged, _, _, _, err := mergeObjectLiteralTokens(exprTokens, exprBytes, tags, preserveExisting); err == nil {
+			if merged, _, _, _, err := mergeObjectLiteralTokens(exprBytes, tags, preserveExisting); err == nil {
 				return merged
 			}
 		}
@@ -179,9 +178,10 @@ func wrapWithMerge(existingTokens hclwrite.Tokens, tags models.TagMap, preserveE
 	return hclwrite.TokensForFunctionCall("merge", cleanExisting, injectedTokens)
 }
 
-// mergeObjectLiteralTokens surgically modifies an object literal's tokens to preserve comments and format.
+// mergeObjectLiteralTokens merges tags into an object literal by editing the
+// source at the parsed item positions, so comments, layout, nested objects, and
+// every HCL item separator (newline, comma, "=" or ":") are preserved.
 func mergeObjectLiteralTokens(
-	tokens hclwrite.Tokens,
 	rawBytes []byte,
 	incomingTags models.TagMap,
 	preserveExisting bool,
@@ -196,17 +196,28 @@ func mergeObjectLiteralTokens(
 		return nil, 0, 0, 0, fmt.Errorf("expression is not an object literal")
 	}
 
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+
 	existingKeys := make(map[string]bool)
+	updatedCount := 0
 	for _, item := range obj.Items {
-		keyBytes := rawBytes[item.KeyExpr.Range().Start.Byte:item.KeyExpr.Range().End.Byte]
-		k := cleanKeyName(string(keyBytes))
+		keyRange := item.KeyExpr.Range()
+		k := cleanKeyName(string(rawBytes[keyRange.Start.Byte:keyRange.End.Byte]))
 		existingKeys[k] = true
+
+		newVal, hasIncoming := incomingTags[k]
+		if !hasIncoming || preserveExisting {
+			continue
+		}
+		valRange := item.ValueExpr.Range()
+		edits = append(edits, edit{start: valRange.Start.Byte, end: valRange.End.Byte, text: quoteHCLString(newVal)})
+		updatedCount++
 	}
 
-	existingCount := len(existingKeys)
-	updatedCount := 0
-
-	// Find which incoming tags are new vs existing
 	keysToAdd := make([]string, 0)
 	for k := range incomingTags {
 		if !existingKeys[k] {
@@ -214,116 +225,66 @@ func mergeObjectLiteralTokens(
 		}
 	}
 	sort.Strings(keysToAdd)
-	injectedCount := len(keysToAdd)
 
-	var newToks hclwrite.Tokens
-	inObject := false
-
-	for i := 0; i < len(tokens); i++ {
-		t := tokens[i]
-
-		if t.Type == hclsyntax.TokenOBrace {
-			inObject = true
-			newToks = append(newToks, t)
-			continue
+	if len(keysToAdd) > 0 {
+		openIdx := obj.SrcRange.Start.Byte
+		closeIdx := obj.SrcRange.End.Byte - 1
+		if closeIdx <= openIdx || rawBytes[openIdx] != '{' || rawBytes[closeIdx] != '}' {
+			return nil, 0, 0, 0, fmt.Errorf("could not locate object braces")
 		}
 
-		// Check if this token starts an existing key
-		if inObject && (t.Type == hclsyntax.TokenIdent || t.Type == hclsyntax.TokenOQuote) {
-			var keyName string
-
-			if t.Type == hclsyntax.TokenIdent {
-				keyName = string(t.Bytes)
-			} else if t.Type == hclsyntax.TokenOQuote {
-				var sb strings.Builder
-				j := i + 1
-				for j < len(tokens) && tokens[j].Type != hclsyntax.TokenCQuote {
-					sb.Write(tokens[j].Bytes)
-					j++
-				}
-				keyName = sb.String()
-			}
-
-			keyName = strings.TrimSpace(keyName)
-			newVal, hasIncoming := incomingTags[keyName]
-
-			if hasIncoming && !preserveExisting {
-				// Copy tokens up to and including '='
-				for i < len(tokens) {
-					newToks = append(newToks, tokens[i])
-					if tokens[i].Type == hclsyntax.TokenEqual {
-						i++
-						break
-					}
-					i++
-				}
-
-				// Skip old value tokens until newline, comma, comment, or closing brace
-				depth := 0
-				for i < len(tokens) {
-					curr := tokens[i]
-					if curr.Type == hclsyntax.TokenOBrace || curr.Type == hclsyntax.TokenOParen || curr.Type == hclsyntax.TokenOBrack {
-						depth++
-					} else if curr.Type == hclsyntax.TokenCBrace || curr.Type == hclsyntax.TokenCParen || curr.Type == hclsyntax.TokenCBrack {
-						if depth == 0 {
-							break
-						}
-						depth--
-					} else if depth == 0 && (curr.Type == hclsyntax.TokenNewline || curr.Type == hclsyntax.TokenComment || curr.Type == hclsyntax.TokenComma) {
-						break
-					}
-					i++
-				}
-
-				// Inject updated string value tokens
-				newToks = append(newToks,
-					&hclwrite.Token{Type: hclsyntax.TokenOQuote, Bytes: []byte("\""), SpacesBefore: 1},
-					&hclwrite.Token{Type: hclsyntax.TokenQuotedLit, Bytes: []byte(escapeHCLString(newVal))},
-					&hclwrite.Token{Type: hclsyntax.TokenCQuote, Bytes: []byte("\"")},
-				)
-				updatedCount++
-				i-- // step back for outer loop
-				continue
-			}
+		items := make([]string, len(keysToAdd))
+		for i, k := range keysToAdd {
+			items[i] = formatKeyIdent(k) + " = " + quoteHCLString(incomingTags[k])
 		}
 
-		// Check if we reached the final TokenCBrace
-		if t.Type == hclsyntax.TokenCBrace && isFinalCBrace(tokens, i) {
-			// Ensure previous token ends with newline if we have tags to add
-			if len(keysToAdd) > 0 {
-				if len(newToks) > 0 && newToks[len(newToks)-1].Type != hclsyntax.TokenNewline {
-					newToks = append(newToks, &hclwrite.Token{Type: hclsyntax.TokenNewline, Bytes: []byte("\n")})
-				}
-				for _, k := range keysToAdd {
-					v := incomingTags[k]
-					newToks = append(newToks,
-						&hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(formatKeyIdent(k)), SpacesBefore: 4},
-						&hclwrite.Token{Type: hclsyntax.TokenEqual, Bytes: []byte("="), SpacesBefore: 1},
-						&hclwrite.Token{Type: hclsyntax.TokenOQuote, Bytes: []byte("\""), SpacesBefore: 1},
-						&hclwrite.Token{Type: hclsyntax.TokenQuotedLit, Bytes: []byte(escapeHCLString(v))},
-						&hclwrite.Token{Type: hclsyntax.TokenCQuote, Bytes: []byte("\"")},
-						&hclwrite.Token{Type: hclsyntax.TokenNewline, Bytes: []byte("\n")},
-					)
-				}
-				// Adjust closing brace
-				t.SpacesBefore = 2
-			}
-		}
+		beforeClose := strings.TrimRight(string(rawBytes[:closeIdx]), " \t")
+		pos := len(beforeClose)
+		last := beforeClose[len(beforeClose)-1]
 
-		newToks = append(newToks, t)
+		var text string
+		switch {
+		case !strings.Contains(string(rawBytes[openIdx:closeIdx]), "\n"):
+			// Single-line object: continue the same line with comma separators.
+			joined := strings.Join(items, ", ")
+			switch last {
+			case '{':
+				text = " " + joined + " "
+			case ',':
+				text = " " + joined + " "
+			default:
+				text = ", " + joined + " "
+			}
+		case last == '\n':
+			// Closing brace on its own line: add new lines just above it.
+			text = strings.Join(items, "\n") + "\n"
+		default:
+			// Closing brace trails the last item: break onto new lines.
+			text = "\n" + strings.Join(items, "\n") + "\n"
+		}
+		edits = append(edits, edit{start: pos, end: pos, text: text})
 	}
 
-	return newToks, existingCount, injectedCount, updatedCount, nil
+	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	src := string(rawBytes)
+	for _, e := range edits {
+		src = src[:e.start] + e.text + src[e.end:]
+	}
+
+	f, parseDiags := hclwrite.ParseConfig([]byte("x = "+strings.TrimSpace(src)+"\n"), "merged.tf", hclbase.Pos{Line: 1, Column: 1})
+	if parseDiags.HasErrors() {
+		return nil, 0, 0, 0, fmt.Errorf("merged object literal is invalid: %s", parseDiags.Error())
+	}
+	attr := f.Body().GetAttribute("x")
+	if attr == nil {
+		return nil, 0, 0, 0, fmt.Errorf("merged object literal is missing")
+	}
+
+	return attr.Expr().BuildTokens(nil), len(existingKeys), len(keysToAdd), updatedCount, nil
 }
 
-func isFinalCBrace(tokens hclwrite.Tokens, index int) bool {
-	for j := index + 1; j < len(tokens); j++ {
-		if tokens[j].Type != hclsyntax.TokenNewline &&
-			tokens[j].Type != hclsyntax.TokenComment {
-			return false
-		}
-	}
-	return true
+func quoteHCLString(s string) string {
+	return "\"" + escapeHCLString(s) + "\""
 }
 
 func cleanKeyName(raw string) string {
@@ -350,9 +311,16 @@ func formatKeyIdent(k string) string {
 	return k
 }
 
+// escapeHCLString escapes a value for an HCL quoted string so "${" and "%{"
+// stay literal text instead of becoming template interpolation.
 func escapeHCLString(s string) string {
 	s = strings.ReplaceAll(s, "\\", "\\\\")
 	s = strings.ReplaceAll(s, "\"", "\\\"")
+	s = strings.ReplaceAll(s, "\n", "\\n")
+	s = strings.ReplaceAll(s, "\r", "\\r")
+	s = strings.ReplaceAll(s, "\t", "\\t")
+	s = strings.ReplaceAll(s, "${", "$${")
+	s = strings.ReplaceAll(s, "%{", "%%{")
 	return s
 }
 
